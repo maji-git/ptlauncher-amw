@@ -148,8 +148,7 @@ jobs:
       - name: Check that the runtime has every library the launcher needs
         shell: bash
         run: |
-          libs=$(flatpak-builder --disable-rofiles-fuse --run flatpak-build \
-            flatpak/com.polytoria.launcher.yml ldd /app/bin/polylauncher)
+          libs=$(flatpak build flatpak-build ldd /app/bin/polylauncher)
           echo "$libs"
           ! grep 'not found' <<< "$libs"
 
