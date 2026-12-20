@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Polytoria
+Comment=Play and create in a digital sandbox, customize a character, socialize with other players, and more.
+Exec=polylauncher %u
+Icon=com.polytoria.launcher
+Terminal=false
+Categories=Game;
+MimeType=x-scheme-handler/polytoria;

@@ -1,0 +1,44 @@
+id: com.polytoria.launcher
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: polylauncher
+
+# Covers the permissions used in client/creator as well
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  # GPU and game controllers
+  - --device=all
+  - --env=TMPDIR=/var/tmp
+
+modules:
+  - name: polylauncher
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 polylauncher -t /app/bin
+      - install -Dm644 com.polytoria.launcher.desktop -t /app/share/applications
+      - install -Dm644 com.polytoria.launcher.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 128x128.png /app/share/icons/hicolor/128x128/apps/com.polytoria.launcher.png
+      - install -Dm644 256x256.png /app/share/icons/hicolor/256x256/apps/com.polytoria.launcher.png
+      - install -Dm644 512x512.png /app/share/icons/hicolor/512x512/apps/com.polytoria.launcher.png
+    sources:
+      - type: file
+        path: ../src-tauri/target/x86_64-unknown-linux-gnu/release/polylauncher
+        only-arches: [x86_64]
+      - type: file
+        path: ../src-tauri/target/aarch64-unknown-linux-gnu/release/polylauncher
+        only-arches: [aarch64]
+      - type: file
+        path: com.polytoria.launcher.desktop
+      - type: file
+        path: com.polytoria.launcher.metainfo.xml
+      - type: file
+        path: ../src-tauri/icons/128x128.png
+      - type: file
+        path: ../src-tauri/icons/256x256.png
+      - type: file
+        path: ../src-tauri/icons/512x512.png

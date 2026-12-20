@@ -1,0 +1,192 @@
+name: Build
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            artifact: polytoria-launcher-windows-x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: --bundles nsis
+            output: bundle/nsis/*.exe
+          - name: Windows ARM64
+            artifact: polytoria-launcher-windows-arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            args: --bundles nsis
+            output: bundle/nsis/*.exe
+          - name: macOS Apple Silicon
+            artifact: polytoria-launcher-macos-arm64
+            runner: macos-latest
+            target: aarch64-apple-darwin
+            args: --bundles dmg
+            output: bundle/dmg/*.dmg
+          # Linux is only shipped as a Flatpak, which the flatpak job makes from these binaries.
+          - name: Linux x64
+            artifact: linux-binary-x64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            args: --no-bundle
+            output: polylauncher
+          - name: Linux ARM64
+            artifact: linux-binary-arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            args: --no-bundle
+            output: polylauncher
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            curl \
+            file \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            wget
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build launcher
+        run: pnpm tauri build --target ${{ matrix.target }} ${{ matrix.args }} -- --locked
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: src-tauri/target/${{ matrix.target }}/release/${{ matrix.output }}
+          if-no-files-found: error
+
+  flatpak:
+    name: ${{ matrix.name }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64 Flatpak
+            artifact: polytoria-launcher-linux-x64-flatpak
+            runner: ubuntu-24.04
+            binary: linux-binary-x64
+            arch: x86_64
+          - name: Linux ARM64 Flatpak
+            artifact: polytoria-launcher-linux-arm64-flatpak
+            runner: ubuntu-24.04-arm
+            binary: linux-binary-arm64
+            arch: aarch64
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ matrix.binary }}
+          path: src-tauri/target/${{ matrix.arch }}-unknown-linux-gnu/release
+
+      - name: Build Flatpak
+        shell: bash
+        run: |
+          version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)
+          flatpak-builder --disable-rofiles-fuse --force-clean \
+            --install-deps-from=flathub --default-branch=stable \
+            --repo=flatpak-repo flatpak-build flatpak/com.polytoria.launcher.yml
+          flatpak build-bundle flatpak-repo "Polytoria_${version:?}_${{ matrix.arch }}.flatpak" \
+            com.polytoria.launcher stable \
+            --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
+
+      - name: Check that the runtime has every library the launcher needs
+        shell: bash
+        run: |
+          libs=$(flatpak-builder --disable-rofiles-fuse --run flatpak-build \
+            flatpak/com.polytoria.launcher.yml ldd /app/bin/polylauncher)
+          echo "$libs"
+          ! grep 'not found' <<< "$libs"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: Polytoria_*.flatpak
+          if-no-files-found: error
+
+  release:
+    name: Attach to release
+    needs: [build, flatpak]
+    # Also covers manual runs started from a tag, which attach only if that tag has a release.
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'tag')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: polytoria-launcher-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != release ]; then
+            status=$(curl -sS -o /dev/null -w '%{http_code}' \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              "$GITHUB_API_URL/repos/$GH_REPO/releases/tags/$TAG")
+            if [ "$status" = 404 ]; then
+              echo "::notice::No published release for $TAG, skipping."
+              exit 0
+            fi
+          fi
+          gh release upload "$TAG" artifacts/* --clobber

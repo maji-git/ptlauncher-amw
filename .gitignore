@@ -7,3 +7,9 @@ dist
 !.vscode/extensions.json
 .idea
 .DS_Store
+
+# Flatpak build output
+.flatpak-builder
+flatpak-build
+flatpak-repo
+*.flatpak

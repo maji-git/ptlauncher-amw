@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.polytoria.launcher</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MPL-2.0</project_license>
+  <name>Polytoria</name>
+  <summary>Play and create in a digital sandbox, customize a character, socialize with other players, and more.</summary>
+  <developer id="com.polytoria">
+    <name>Polytoria</name>
+  </developer>
+  <description>
+    <p>Play and create in a digital sandbox, customize a character, socialize with other players, and more. On Polytoria, the only limit is your imagination.</p>
+  </description>
+  <launchable type="desktop-id">com.polytoria.launcher.desktop</launchable>
+  <url type="homepage">https://polytoria.com</url>
+  <content_rating type="oars-1.1"/>
+</component>
