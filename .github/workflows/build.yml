@@ -27,29 +27,16 @@ jobs:
             target: x86_64-pc-windows-msvc
             args: --bundles nsis
             output: bundle/nsis/*.exe
-          - name: Windows ARM64
-            artifact: polytoria-launcher-windows-arm64
-            runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            args: --bundles nsis
-            output: bundle/nsis/*.exe
           - name: macOS Apple Silicon
             artifact: polytoria-launcher-macos-arm64
             runner: macos-latest
             target: aarch64-apple-darwin
-            args: --bundles dmg
-            output: bundle/dmg/*.dmg
-          # Linux is only shipped as a Flatpak, which the flatpak job makes from these binaries.
+            args: --bundles app
+            output: bundle/pkg/*.pkg
           - name: Linux x64
             artifact: linux-binary-x64
             runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-            args: --no-bundle
-            output: polylauncher
-          - name: Linux ARM64
-            artifact: linux-binary-arm64
-            runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
             args: --no-bundle
             output: polylauncher
 
@@ -96,6 +83,21 @@ jobs:
       - name: Build launcher
         run: pnpm tauri build --target ${{ matrix.target }} ${{ matrix.args }} -- --locked
 
+      - name: Build macOS installer
+        if: runner.os == 'macOS'
+        working-directory: src-tauri/target/${{ matrix.target }}/release/bundle
+        run: |
+          app=$(ls -d macos/*.app)
+          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
+          name=$(basename "$app" .app)
+          # Stop the installer from updating a copy of the app found elsewhere instead of /Applications.
+          pkgbuild --analyze --root macos components.plist
+          plutil -replace 0.BundleIsRelocatable -bool NO components.plist
+          mkdir -p pkg
+          pkgbuild --root macos --component-plist components.plist \
+            --identifier com.polytoria.launcher --version "$version" \
+            --install-location /Applications "pkg/${name}_${version}_aarch64.pkg"
+
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
@@ -116,11 +118,6 @@ jobs:
             runner: ubuntu-24.04
             binary: linux-binary-x64
             arch: x86_64
-          - name: Linux ARM64 Flatpak
-            artifact: polytoria-launcher-linux-arm64-flatpak
-            runner: ubuntu-24.04-arm
-            binary: linux-binary-arm64
-            arch: aarch64
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
       options: --privileged

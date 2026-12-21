@@ -28,10 +28,6 @@ modules:
     sources:
       - type: file
         path: ../src-tauri/target/x86_64-unknown-linux-gnu/release/polylauncher
-        only-arches: [x86_64]
-      - type: file
-        path: ../src-tauri/target/aarch64-unknown-linux-gnu/release/polylauncher
-        only-arches: [aarch64]
       - type: file
         path: com.polytoria.launcher.desktop
       - type: file
