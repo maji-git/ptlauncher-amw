@@ -13,79 +13,46 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.runner }}
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Windows x64
-            artifact: polytoria-launcher-windows-x64
-            runner: windows-latest
-            target: x86_64-pc-windows-msvc
-            args: --bundles nsis
-            output: bundle/nsis/*.exe
-          - name: macOS Apple Silicon
-            artifact: polytoria-launcher-macos-arm64
-            runner: macos-latest
-            target: aarch64-apple-darwin
-            args: --bundles app
-            output: bundle/pkg/*.pkg
-          - name: Linux x64
-            artifact: linux-binary-x64
-            runner: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            args: --no-bundle
-            output: polylauncher
-
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential \
-            curl \
-            file \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            libssl-dev \
-            libwebkit2gtk-4.1-dev \
-            libxdo-dev \
-            wget
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
+      - uses: ./.github/actions/setup
         with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install Rust
-        shell: bash
-        run: |
-          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
-          rustup default stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          target: x86_64-pc-windows-msvc
 
       - name: Build launcher
-        run: pnpm tauri build --target ${{ matrix.target }} ${{ matrix.args }} -- --locked
+        run: pnpm tauri build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
 
-      - name: Build macOS installer
-        if: runner.os == 'macOS'
-        working-directory: src-tauri/target/${{ matrix.target }}/release/bundle
+      - uses: actions/upload-artifact@v7
+        with:
+          name: polytoria-launcher-windows-x64
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: error
+
+  macos:
+    name: macOS Apple Silicon
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup
+        with:
+          target: aarch64-apple-darwin
+
+      - name: Build launcher
+        run: pnpm tauri build --target aarch64-apple-darwin --bundles app -- --locked
+
+      - name: Build installer
+        working-directory: src-tauri/target/aarch64-apple-darwin/release/bundle
         run: |
           app=$(ls -d macos/*.app)
           version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
@@ -100,24 +67,51 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.artifact }}
-          path: src-tauri/target/${{ matrix.target }}/release/${{ matrix.output }}
+          name: polytoria-launcher-macos-arm64
+          path: src-tauri/target/aarch64-apple-darwin/release/bundle/pkg/*.pkg
+          if-no-files-found: error
+
+  linux:
+    name: Linux x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            curl \
+            file \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            wget
+
+      - uses: ./.github/actions/setup
+        with:
+          target: x86_64-unknown-linux-gnu
+
+      - name: Build launcher
+        run: pnpm tauri build --target x86_64-unknown-linux-gnu --no-bundle -- --locked
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-binary-x64
+          path: src-tauri/target/x86_64-unknown-linux-gnu/release/polylauncher
           if-no-files-found: error
 
   flatpak:
-    name: ${{ matrix.name }}
-    needs: build
-    runs-on: ${{ matrix.runner }}
+    name: Linux x64 Flatpak
+    needs: linux
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Linux x64 Flatpak
-            artifact: polytoria-launcher-linux-x64-flatpak
-            runner: ubuntu-24.04
-            binary: linux-binary-x64
-            arch: x86_64
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
       options: --privileged
@@ -128,8 +122,8 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: ${{ matrix.binary }}
-          path: src-tauri/target/${{ matrix.arch }}-unknown-linux-gnu/release
+          name: linux-binary-x64
+          path: src-tauri/target/x86_64-unknown-linux-gnu/release
 
       - name: Build Flatpak
         shell: bash
@@ -138,7 +132,7 @@ jobs:
           flatpak-builder --disable-rofiles-fuse --force-clean \
             --install-deps-from=flathub --default-branch=stable \
             --repo=flatpak-repo flatpak-build flatpak/com.polytoria.launcher.yml
-          flatpak build-bundle flatpak-repo "Polytoria_${version:?}_${{ matrix.arch }}.flatpak" \
+          flatpak build-bundle flatpak-repo "Polytoria_${version:?}_x86_64.flatpak" \
             com.polytoria.launcher stable \
             --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
 
@@ -151,13 +145,13 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.artifact }}
+          name: polytoria-launcher-linux-x64-flatpak
           path: Polytoria_*.flatpak
           if-no-files-found: error
 
   release:
     name: Attach to release
-    needs: [build, flatpak]
+    needs: [windows, macos, flatpak]
     # Also covers manual runs started from a tag, which attach only if that tag has a release.
     if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'tag')
     runs-on: ubuntu-latest
